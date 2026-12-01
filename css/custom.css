@@ -32,6 +32,38 @@ body {
     background: #94a3b8;
 }
 
+/* Simulator range sliders & details summary */
+details > summary::-webkit-details-marker {
+    display: none;
+}
+.sim-range {
+    height: 6px;
+    border-radius: 9999px;
+}
+.sim-year-input:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.35);
+}
+
+/* Split Simulator Workbench: independent left factor scroll + right live graphs pinned cleanly below header */
+@media (min-width: 1024px) {
+    .sim-controls-scroll {
+        max-height: calc(100vh - var(--sticky-header-h, 176px) - 28px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding-right: 6px;
+        padding-bottom: 12px;
+    }
+    .sim-charts-sticky {
+        position: sticky;
+        top: calc(var(--sticky-header-h, 176px) + 12px);
+        max-height: calc(100vh - var(--sticky-header-h, 176px) - 28px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        padding-right: 4px;
+    }
+}
+
 /* Print styling */
 @media print {
     header, nav, .no-print, button, select {

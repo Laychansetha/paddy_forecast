@@ -83,6 +83,15 @@ function sha256Hex(str) {
     return result;
 }
 
+function syncStickyHeaderHeight() {
+    const header = document.querySelector('header');
+    if (!header || !document.documentElement || !document.documentElement.style) return;
+    const h = Math.ceil(header.getBoundingClientRect().height);
+    if (h > 40) {
+        document.documentElement.style.setProperty('--sticky-header-h', `${h}px`);
+    }
+}
+
 function unlockDashboard() {
     const loginScreen = document.getElementById('loginScreen');
     const dashboardShell = document.getElementById('dashboardShell');
@@ -92,8 +101,10 @@ function unlockDashboard() {
     if (!dashboardInitialized) {
         initTabs();
         initControls();
+        window.addEventListener('resize', syncStickyHeaderHeight);
         dashboardInitialized = true;
     }
+    syncStickyHeaderHeight();
     renderAll();
 }
 
@@ -177,6 +188,7 @@ function initTabs() {
             const targetEl = document.getElementById(target);
             if (targetEl) targetEl.classList.remove('hidden');
 
+            syncStickyHeaderHeight();
             Object.values(charts).forEach(chart => {
                 if (chart) chart.resize();
             });
@@ -184,7 +196,7 @@ function initTabs() {
     });
 }
 
-// Controls & Table Exports
+// Controls, 10-Factor Simulator & Table Exports
 function initControls() {
     const btnExportCSV = document.getElementById('btnExportCSV');
     if (btnExportCSV) {
@@ -213,25 +225,1016 @@ function initControls() {
             sheetTitle: 'Ibis Rice Conservation Company (IRCC) — Transition Breakdown by Variety (Part 2 & Part 3, 2026 - 2033)'
         }));
     }
+
+    initSimulatorControls();
+}
+
+function initSimulatorControls() {
+    if (!window.PaddySimulator) return;
+
+    // Global 10-factor range sliders
+    document.querySelectorAll('.sim-range[data-factor]').forEach(slider => {
+        slider.addEventListener('input', () => {
+            const cfg = window.PaddySimulator.getConfig();
+            const key = slider.getAttribute('data-factor');
+            const val = Number(slider.value);
+            cfg.globals[key] = val;
+            if (key === 'compliancePct' && !cfg.splitCompliance) {
+                cfg.globals.complianceOrgPct = val;
+                cfg.globals.complianceTrnPct = val;
+            }
+            cfg.activePreset = 'custom';
+            renderAll();
+        });
+    });
+
+    // Weather quick chips
+    document.querySelectorAll('[data-weather-chip]').forEach(chip => {
+        chip.addEventListener('click', () => {
+            const cfg = window.PaddySimulator.getConfig();
+            cfg.globals.weatherPct = Number(chip.getAttribute('data-weather-chip'));
+            cfg.activePreset = 'custom';
+            renderAll();
+        });
+    });
+
+    // Linked Broadcast / Sowing slider (Broadcast % = 100 - Transplant %)
+    const broadcastSlider = document.getElementById('ctrl_broadcastPct');
+    if (broadcastSlider) {
+        broadcastSlider.addEventListener('input', () => {
+            const cfg = window.PaddySimulator.getConfig();
+            const bPct = Math.min(100, Math.max(0, Number(broadcastSlider.value)));
+            cfg.globals.transplantPct = 100 - bPct;
+            cfg.activePreset = 'custom';
+            renderAll();
+        });
+    }
+
+    // Boolean switches
+    const bindToggle = (id, prop, onToggle) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('change', () => {
+            const cfg = window.PaddySimulator.getConfig();
+            cfg[prop] = Boolean(el.checked);
+            if (onToggle) onToggle(cfg);
+            cfg.activePreset = 'custom';
+            renderAll();
+        });
+    };
+
+    bindToggle('simSplitCompliance', 'splitCompliance', (cfg) => {
+        if (cfg.splitCompliance) {
+            cfg.globals.complianceOrgPct = cfg.globals.compliancePct;
+            cfg.globals.complianceTrnPct = cfg.globals.compliancePct;
+        }
+    });
+
+    // Reset, Banner Jump & Clear Year Overrides
+    const doReset = () => {
+        window.PaddySimulator.resetToBaseline();
+        renderAll();
+    };
+    const btnReset = document.getElementById('btnSimReset');
+    if (btnReset) btnReset.addEventListener('click', doReset);
+    const btnBannerReset = document.getElementById('btnBannerResetSim');
+    if (btnBannerReset) btnBannerReset.addEventListener('click', doReset);
+
+    const btnJump = document.getElementById('btnBannerJumpSim');
+    if (btnJump) {
+        btnJump.addEventListener('click', () => {
+            const simTabBtn = document.querySelector('.tab-btn[data-tab="tab-simulator"]');
+            if (simTabBtn) simTabBtn.click();
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+    }
+
+    const btnClearYr = document.getElementById('btnClearYearOverrides');
+    if (btnClearYr) {
+        btnClearYr.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const cfg = window.PaddySimulator.getConfig();
+            cfg.yearOverrides = {};
+            cfg.activePreset = 'custom';
+            renderAll();
+        });
+    }
 }
 
 // Master Render Function
-function renderAll() {
+function renderAll(opts = {}) {
     const data = window.FORECAST_DATA;
     if (!data) {
         console.error('Forecast data not loaded!');
         return;
     }
 
-    const scenarioData = data.scenarios[currentScenario];
+    const simOut = window.PaddySimulator
+        ? window.PaddySimulator.compute(data)
+        : { scenario: data.scenarios[currentScenario], baselineScenario: data.scenarios.baseline, waterfall: null };
+
+    const scenarioData = simOut.scenario;
     const historicalData = data.historical;
 
+    renderSimulatorUI(simOut, data.meta, opts);
     renderKPICards(scenarioData, data.meta);
-    renderCharts(scenarioData, historicalData, data.scenarios, data.meta);
+    renderCharts(scenarioData, historicalData, data.scenarios, data.meta, simOut);
     renderMasterTable(scenarioData, data.meta);
     renderTransitionBreakdownTable(scenarioData, historicalData, data.meta);
     renderHistoricalTables(historicalData, data.meta);
     renderTransitionTable(scenarioData);
+}
+
+function renderSimulatorUI(simOut, meta, opts = {}) {
+    if (!window.PaddySimulator) return;
+    const cfg = window.PaddySimulator.getConfig();
+    const sc = simOut.scenario;
+    const baseSc = simOut.baselineScenario;
+    const wf = simOut.waterfall;
+    const g = cfg.globals;
+    const lastIdx = sc.years.length - 1;
+
+    // 1. Sync top active simulation banner
+    const banner = document.getElementById('simActiveBanner');
+    if (banner) {
+        if (sc.is_simulated) {
+            banner.classList.remove('hidden');
+            const sim2033 = Math.round(sc.part1_organic_purchases_mt.total[lastIdx]);
+            const base2033 = Math.round(baseSc.part1_organic_purchases_mt.total[lastIdx]);
+            const delta = sim2033 - base2033;
+            const sign = delta > 0 ? '+' : '';
+            const sumEl = document.getElementById('simBannerSummary');
+            if (sumEl) {
+                sumEl.textContent = `2033 Simulated: ${sim2033.toLocaleString()} MT (${sign}${delta.toLocaleString()} MT vs. 4,427 MT Baseline)`;
+            }
+            const badgesEl = document.getElementById('simBannerBadges');
+            if (badgesEl) {
+                const pills = [];
+                const wet2033 = sc.wet_dry_breakdown.wet_share_pct[lastIdx];
+                if (wet2033 > 0) {
+                    pills.push(`<span class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 text-amber-200 font-semibold">${wet2033}% Wet (${Math.round(sc.wet_dry_breakdown.wet_gross_mt[lastIdx]).toLocaleString()} MT gross wet)</span>`);
+                }
+                const prem2033 = Math.round(sc.year_factors[lastIdx].pricePremPct);
+                if (prem2033 > 50) {
+                    pills.push(`<span class="px-2 py-0.5 rounded bg-purple-500/20 border border-purple-400/40 text-purple-200 font-semibold">${prem2033}% IRCC Premium</span>`);
+                }
+                badgesEl.innerHTML = pills.join('');
+            }
+        } else {
+            banner.classList.add('hidden');
+        }
+    }
+
+    // 2. Sync sliders, checkboxes & formatted labels
+    const setSlider = (id, val) => {
+        const el = document.getElementById(id);
+        if (el && document.activeElement !== el) el.value = String(val);
+    };
+    const setText = (id, txt) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = txt;
+    };
+    const setCheck = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.checked = Boolean(val);
+    };
+
+    setCheck('simSplitCompliance', cfg.splitCompliance);
+
+    const splitBox = document.getElementById('simSplitComplianceBox');
+    const unifiedBox = document.getElementById('simUnifiedComplianceBox');
+    if (splitBox && unifiedBox) {
+        splitBox.classList.toggle('hidden', !cfg.splitCompliance);
+        unifiedBox.classList.toggle('opacity-50', cfg.splitCompliance);
+    }
+
+    const tPct = Math.round(g.transplantPct);
+    const bPct = 100 - tPct;
+
+    setSlider('ctrl_farmerRegister', g.farmerRegister);
+    setSlider('ctrl_compliancePct', g.compliancePct);
+    setSlider('ctrl_complianceTrnPct', g.complianceTrnPct);
+    setSlider('ctrl_complianceOrgPct', g.complianceOrgPct);
+    setSlider('ctrl_plantedAreaHa', g.plantedAreaHa);
+    setSlider('ctrl_baseYieldMtHa', g.baseYieldMtHa);
+    setSlider('ctrl_weatherPct', g.weatherPct);
+    setSlider('ctrl_soilCompostPct', g.soilCompostPct);
+    setSlider('ctrl_broadcastPct', bPct);
+    setSlider('ctrl_transplantPct', tPct);
+    setSlider('ctrl_harvestLaborPct', g.harvestLaborPct);
+    setSlider('ctrl_pricePremPct', g.pricePremPct);
+    setSlider('ctrl_wetSharePct', g.wetSharePct);
+
+    const barBroad = document.getElementById('bar_broadcast');
+    const barTrans = document.getElementById('bar_transplant');
+    if (barBroad) barBroad.style.width = `${bPct}%`;
+    if (barTrans) barTrans.style.width = `${tPct}%`;
+
+    const ncDisp = (100 - g.compliancePct).toFixed(2);
+    setText('val_farmerRegister', `${Math.round(g.farmerRegister).toLocaleString()} / yr`);
+    setText('val_compliancePct', `${Number(g.compliancePct).toFixed(2)}% (${ncDisp}% NC)`);
+    setText('val_complianceTrnPct', `${Number(g.complianceTrnPct).toFixed(1)}% (${(100 - g.complianceTrnPct).toFixed(1)}% NC)`);
+    setText('val_complianceOrgPct', `${Number(g.complianceOrgPct).toFixed(1)}% (${(100 - g.complianceOrgPct).toFixed(1)}% NC)`);
+    setText('val_plantedAreaHa', `${Number(g.plantedAreaHa).toFixed(2)} Ha`);
+    setText('val_baseYieldMtHa', `${Number(g.baseYieldMtHa).toFixed(2)}`);
+
+    const wTag = g.weatherPct <= -15 ? 'Drought/Flood' : (g.weatherPct < 0 ? 'Dry' : (g.weatherPct === 0 ? 'Normal' : 'Good Rain'));
+    setText('val_weatherPct', `${g.weatherPct > 0 ? '+' : ''}${g.weatherPct}% (${wTag})`);
+
+    const soilPctRound = Math.round(g.soilCompostPct);
+    const soilDeltaPct = (g.soilCompostPct - 20) * 0.1875;
+    setText('val_soilCompostPct', soilPctRound === 20
+        ? '20% (Base)'
+        : `${soilPctRound}% (${soilDeltaPct > 0 ? '+' : ''}${soilDeltaPct.toFixed(1)}% yield)`);
+
+    const plantDeltaPct = (tPct - 50) * 0.20;
+    setText('val_broadcastPct', `${bPct}%`);
+    setText('val_transplantPct', `${tPct}%`);
+    setText('val_plantingSplit', tPct === 50
+        ? '50% Broadcast / 50% Transplant'
+        : `${bPct}% Broad / ${tPct}% Trans (${plantDeltaPct > 0 ? '+' : ''}${plantDeltaPct.toFixed(1)}%)`);
+
+    const labPct = Math.round(g.harvestLaborPct);
+    const labDeltaPct = (labPct - 80) * 0.25;
+    setText('val_harvestLaborPct', labPct === 80
+        ? '80% On-Time (Base)'
+        : (labPct > 80
+            ? `${labPct}% On-Time (+${labDeltaPct.toFixed(1)}% saved)`
+            : `${labPct}% On-Time (${labDeltaPct.toFixed(1)}% over-dry loss)`));
+
+    const premPct = Math.round(g.pricePremPct);
+    setText('val_pricePremPct', premPct <= 50 ? '50% (Min Base)' : `${premPct}% Premium`);
+    setText('val_wetSharePct', g.wetSharePct === 0 ? '0% (All Dry)' : `${Math.round(g.wetSharePct)}% Wet Paddy`);
+
+    // 3. Simulator 4 strip cards & card footers
+    const sim2033 = Math.round(sc.part1_organic_purchases_mt.total[lastIdx]);
+    const base2033 = Math.round(baseSc.part1_organic_purchases_mt.total[lastIdx]);
+    const d2033 = sim2033 - base2033;
+    setText('simKpiVol', `${sim2033.toLocaleString()} MT`);
+    const deltaEl = document.getElementById('simKpiVolDelta');
+    if (deltaEl) {
+        if (d2033 === 0) {
+            deltaEl.className = 'text-[10.5px] font-semibold text-slate-500 mt-0.5 truncate';
+            deltaEl.textContent = 'Baseline';
+        } else {
+            const pctD = ((d2033 / base2033) * 100).toFixed(1);
+            deltaEl.className = `text-[10.5px] font-semibold mt-0.5 truncate ${d2033 > 0 ? 'text-emerald-700' : 'text-rose-600'}`;
+            deltaEl.textContent = `${d2033 > 0 ? '↑ +' : '↓ '}${d2033.toLocaleString()} MT (${d2033 > 0 ? '+' : ''}${pctD}%)`;
+        }
+    }
+
+    const ag2033 = sc.agronomy_by_year[lastIdx];
+    setText('simKpiHarvest', `${ag2033.harvest_kg_per_farmer.toLocaleString()} kg/f`);
+    setText('simKpiSurplus', `${ag2033.marketable_surplus_kg.toLocaleString()} kg surplus`);
+
+    const wd = sc.wet_dry_breakdown;
+    const wetPct33 = wd.wet_share_pct[lastIdx];
+    const dryMt33 = Math.round(wd.dry_paddy_mt[lastIdx]);
+    const wetGross33 = Math.round(wd.wet_gross_mt[lastIdx]);
+    const wetEq33 = Math.round(wd.wet_dry_eq_mt[lastIdx]);
+    setText('simKpiWetSplit', wetPct33 > 0 ? `${wetPct33}% Wet • ${dryMt33.toLocaleString()} Dry` : '0% Wet');
+    setText('simKpiWetGross', wetPct33 > 0
+        ? `${wetGross33.toLocaleString()} MT wet → ${wetEq33.toLocaleString()} MT`
+        : `${dryMt33.toLocaleString()} MT Dry`);
+
+    const sell33 = sc.farmers.selling_paddy[lastIdx];
+    const elig33 = sc.farmers.certified_organic_eligible[lastIdx];
+    const sellPct33 = elig33 > 0 ? ((sell33 / elig33) * 100).toFixed(1) : '0.0';
+    setText('simKpiCapture', `${sell33.toLocaleString()} farmers`);
+    setText('simKpiSellersSub', `${sellPct33}% of ${elig33.toLocaleString()} eligible`);
+
+    setText('simPipelineReadout', `${elig33.toLocaleString()} Certified Organic + ${sc.farmers.total_transition[lastIdx].toLocaleString()} Transition = ${sc.farmers.total_active[lastIdx].toLocaleString()} Active (${sc.farmers.projected_nc_exits[lastIdx].toLocaleString()} NC exits).`);
+
+    const agBadge = document.getElementById('simAgronomyFormulaBadge');
+    if (agBadge) {
+        agBadge.innerHTML = `${ag2033.effective_area_ha.toFixed(2)} Ha &times; ${ag2033.effective_yield_mt_ha.toFixed(2)} MT/Ha = <strong>${ag2033.harvest_kg_per_farmer.toLocaleString()} kg</strong> harvest &rarr; <strong>${ag2033.marketable_surplus_kg.toLocaleString()} kg</strong> marketable surplus.`;
+    }
+    const mwBadge = document.getElementById('simMarketWetReadout');
+    if (mwBadge) {
+        mwBadge.innerHTML = wetPct33 > 0
+            ? `2033 Physical Intake: <strong>${dryMt33.toLocaleString()} MT</strong> dry + <strong>${wetGross33.toLocaleString()} MT</strong> fresh wet (&minus;${Math.round(wd.moisture_loss_mt[lastIdx]).toLocaleString()} MT water at 15% conversion = <strong>${sim2033.toLocaleString()} MT</strong>).`
+            : `All purchases weighed as 13–14% dry paddy (0% wet paddy; ${Math.round(sc.year_factors[lastIdx].pricePremPct)}% IRCC organic price premium).`;
+    }
+
+    // Live 2033 Formula Walkthrough inside the collapsible formula guide
+    const wfGuideEl = document.getElementById('simLiveFormulaWalkthrough');
+    if (wfGuideEl) {
+        const yf33 = sc.year_factors[lastIdx];
+        const mWeather = 1 + yf33.weatherPct / 100;
+        const mSoil = 1 + 0.001875 * (yf33.soilCompostPct - 20);
+        const mPlant = 1 + 0.0020 * (yf33.transplantPct - 50);
+        const mLabor = 1 + 0.0025 * (yf33.harvestLaborPct - 80);
+        const dPrem33 = Math.max(0, yf33.pricePremPct - 50);
+        const mPrice = 1 + dPrem33 * 0.0036;
+        const mWet = 1 + yf33.wetSharePct * 0.0025;
+        const exSell33 = sc.farmers.existing_organic_selling[lastIdx];
+        const grSell33 = sc.farmers.graduated_organic_selling[lastIdx];
+        const exKg33 = sc.part1_supply_components.existing_avg_kg_per_seller[lastIdx];
+        const grKg33 = sc.part1_supply_components.graduated_avg_kg_per_seller[lastIdx];
+        const surplusIdx33 = ag2033.marketable_surplus_kg / 2652;
+        const wetExtraLine = wetPct33 > 0
+            ? `<div class="text-amber-900"><strong>Stage D (Wet Conversion):</strong> ${dryMt33.toLocaleString()} MT dry + ${wetEq33.toLocaleString()} MT converted wet (${wetGross33.toLocaleString()} MT fresh wet at 15% moisture shrink) = <strong>${sim2033.toLocaleString()} MT</strong></div>`
+            : `<div class="text-slate-700"><strong>Stage D (Total Volume):</strong> (${exSell33.toLocaleString()} &times; ${exKg33.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg + ${grSell33.toLocaleString()} &times; ${grKg33.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg) &divide; 1,000 = <strong class="text-emerald-800">${sim2033.toLocaleString()} MT</strong></div>`;
+
+        wfGuideEl.innerHTML = `
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-900">Live 2033 Calculation (With Your Current 10 Factor Settings)</span>
+                <span class="text-[11px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 tabular-nums">Result: ${sim2033.toLocaleString()} MT (${d2033 >= 0 ? '+' : ''}${d2033.toLocaleString()} MT vs. Baseline)</span>
+            </div>
+            <div class="font-mono text-[11px] space-y-1 text-slate-800 bg-white/90 p-3 rounded-lg border border-emerald-200/80">
+                <div><strong>Stage A (Pipeline):</strong> ${sc.farmers.existing_organic_eligible[lastIdx].toLocaleString()} Existing + ${sc.farmers.graduated_organic_eligible_pool[lastIdx].toLocaleString()} Graduated = <strong>${elig33.toLocaleString()}</strong> Certified Organic &rarr; &times; ${sellPct33}% sell rate = <strong>${sell33.toLocaleString()} sellers</strong> (${exSell33.toLocaleString()} Existing + ${grSell33.toLocaleString()} Graduated)</div>
+                <div><strong>Stage B (Agronomy):</strong> ${yf33.baseYieldMtHa.toFixed(2)} MT/Ha &times; ${mWeather.toFixed(3)} (Weather) &times; ${mSoil.toFixed(3)} (Soil) &times; ${mPlant.toFixed(3)} (Planting) &times; ${mLabor.toFixed(3)} (Labor) = <strong>${ag2033.effective_yield_mt_ha.toFixed(2)} MT/Ha</strong> &times; ${ag2033.effective_area_ha.toFixed(2)} Ha = <strong>${ag2033.harvest_kg_per_farmer.toLocaleString()} kg</strong> &minus; ${ag2033.home_retention_kg.toLocaleString()} kg home = <strong>${ag2033.marketable_surplus_kg.toLocaleString()} kg surplus</strong> (Index: ${surplusIdx33.toFixed(3)}&times;)</div>
+                <div><strong>Stage C (Market Capture):</strong> ${Math.round(yf33.pricePremPct)}% Premium (&times;${mPrice.toFixed(3)}) &times; ${Math.round(yf33.wetSharePct)}% Wet (&times;${mWet.toFixed(3)}) &rarr; Existing avg <strong>${exKg33.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg/seller</strong>, Graduated avg <strong>${grKg33.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg/seller</strong></div>
+                ${wetExtraLine}
+            </div>
+        `;
+    }
+
+    // 5. Year-by-Year Override Matrix
+    let overrideCellCount = 0;
+    Object.entries(cfg.yearOverrides || {}).forEach(([yr, ov]) => {
+        if (yr === '2026' && cfg.lock2026) return;
+        overrideCellCount += Object.keys(ov || {}).length;
+    });
+    const ovBadge = document.getElementById('simYearOverrideCount');
+    if (ovBadge) {
+        ovBadge.textContent = `${overrideCellCount} custom year ${overrideCellCount === 1 ? 'cell' : 'cells'}`;
+        ovBadge.className = overrideCellCount > 0
+            ? 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300'
+            : 'text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600';
+    }
+
+    if (!opts.preserveYearMatrixFocus) {
+        renderYearOverrideMatrix(cfg, sc);
+    }
+
+    if (wf) {
+        renderSimulatorCharts(sc, baseSc, wf);
+    }
+}
+
+function renderYearOverrideMatrix(cfg, sc) {
+    const container = document.getElementById('simYearMatrixContainer');
+    if (!container) return;
+
+    const years = sc.years;
+    const rows = [
+        { key: 'farmerRegister', label: '1. Farmer Register (new/yr)', step: '10', min: '0', max: '1200', decimals: 0 },
+        ...(cfg.splitCompliance
+            ? [
+                { key: 'complianceTrnPct', label: '2a. Transition Compliance (%)', step: '0.1', min: '60', max: '99', decimals: 2 },
+                { key: 'complianceOrgPct', label: '2b. Organic Compliance (%)', step: '0.1', min: '60', max: '99', decimals: 2 }
+            ]
+            : [{ key: 'compliancePct', label: '2. Compliance Rate (%)', step: '0.1', min: '60', max: '99', decimals: 2 }]),
+        { key: 'plantedAreaHa', label: '3. Area (Ha)', step: '0.05', min: '1.0', max: '5.0', decimals: 2 },
+        { key: 'baseYieldMtHa', label: '4. Yield (MT/Ha)', step: '0.05', min: '0.8', max: '4.0', decimals: 2 },
+        { key: 'weatherPct', label: '5. Weather Impact (%)', step: '1', min: '-40', max: '25', decimals: 0 },
+        { key: 'soilCompostPct', label: '6. Soil Improv. (% Farmers)', step: '1', min: '0', max: '100', decimals: 0 },
+        { key: 'broadcastPct', label: '7a. Broadcast / Sowing (%)', step: '1', min: '0', max: '100', decimals: 0, isMirrorBroadcast: true },
+        { key: 'transplantPct', label: '7b. Transplant (%)', step: '1', min: '0', max: '100', decimals: 0 },
+        { key: 'harvestLaborPct', label: '8. On-Time Harvest Labor (%)', step: '1', min: '0', max: '100', decimals: 0 },
+        { key: 'pricePremPct', label: '9. IRCC Market Price Premium (%)', step: '1', min: '50', max: '100', decimals: 0 },
+        { key: 'wetSharePct', label: '10. Wet Paddy (%)', step: '5', min: '0', max: '100', decimals: 0 }
+    ];
+
+    const html = `
+        <table class="w-full text-xs text-left border-collapse">
+            <thead class="bg-slate-100 text-slate-700 font-bold uppercase tracking-wider border-b border-slate-200">
+                <tr>
+                    <th class="sticky left-0 z-10 bg-slate-100 px-4 py-2.5 border-r border-slate-200 min-w-[230px]">Driver / Year</th>
+                    ${years.map((y, idx) => `<th class="px-2.5 py-2.5 text-right min-w-[82px] ${idx === 0 && cfg.lock2026 ? 'bg-slate-200/60 text-slate-500' : 'text-slate-800'}">${y}${idx === 0 && cfg.lock2026 ? ' 🔒' : ''}</th>`).join('')}
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 font-sans tabular-nums">
+                ${rows.map(r => `
+                    <tr class="hover:bg-slate-50/80">
+                        <td class="sticky left-0 z-10 bg-white px-4 py-1.5 font-semibold text-slate-700 border-r border-slate-200 whitespace-nowrap">${r.label}</td>
+                        ${years.map((yr, idx) => {
+                            const locked = idx === 0 && cfg.lock2026;
+                            const yrStr = String(yr);
+                            const realKey = r.isMirrorBroadcast ? 'transplantPct' : r.key;
+                            const hasOv = !locked && cfg.yearOverrides[yrStr] && cfg.yearOverrides[yrStr][realKey] !== undefined;
+                            const effVal = sc.year_factors[idx][r.key];
+                            const dispVal = Number(effVal).toFixed(r.decimals);
+                            if (locked) {
+                                return `<td class="px-2.5 py-1.5 text-right bg-slate-50 text-slate-400 font-medium" title="2026 near-term baseline is fixed">Fixed</td>`;
+                            }
+                            return `
+                                <td class="px-1.5 py-1 text-right ${hasOv ? 'bg-amber-50/90' : ''}">
+                                    <input type="number" step="${r.step}" min="${r.min}" max="${r.max}"
+                                        data-yr="${yrStr}" data-yfactor="${r.key}" value="${Number(effVal.toFixed(r.decimals))}"
+                                        title="${dispVal}${hasOv ? ' (Custom year override)' : ''}"
+                                        class="sim-year-input w-full px-1.5 py-1 text-right rounded border text-xs font-semibold tabular-nums ${hasOv ? 'border-amber-400 bg-amber-50 text-amber-950' : 'border-slate-200 bg-white text-slate-700'}">
+                                </td>`;
+                        }).join('')}
+                    </tr>
+                `).join('')}
+                <tr class="bg-emerald-50/75 font-bold text-emerald-950 border-t-2 border-emerald-200">
+                    <td class="sticky left-0 z-10 bg-emerald-50 px-4 py-2 border-r border-emerald-200">Total Organic Purchases (MT)</td>
+                    ${sc.part1_organic_purchases_mt.total.map(v => `<td class="px-2.5 py-2 text-right">${Math.round(v).toLocaleString()} MT</td>`).join('')}
+                </tr>
+            </tbody>
+        </table>
+    `;
+
+    container.innerHTML = html;
+
+    container.querySelectorAll('.sim-year-input').forEach(inp => {
+        const handleEdit = (rebuildMatrix) => {
+            const yrStr = inp.getAttribute('data-yr');
+            const fKey = inp.getAttribute('data-yfactor');
+            const storeKey = fKey === 'broadcastPct' ? 'transplantPct' : fKey;
+            const rawVal = inp.value.trim();
+            if (rawVal === '') {
+                if (cfg.yearOverrides[yrStr]) {
+                    delete cfg.yearOverrides[yrStr][storeKey];
+                    if (Object.keys(cfg.yearOverrides[yrStr]).length === 0) delete cfg.yearOverrides[yrStr];
+                }
+            } else {
+                let num = Number(rawVal);
+                if (!Number.isFinite(num)) return;
+                if (fKey === 'broadcastPct') {
+                    num = 100 - Math.min(100, Math.max(0, num));
+                    const partner = container.querySelector(`.sim-year-input[data-yr="${yrStr}"][data-yfactor="transplantPct"]`);
+                    if (partner) partner.value = String(Math.round(num));
+                } else if (fKey === 'transplantPct') {
+                    num = Math.min(100, Math.max(0, num));
+                    const partner = container.querySelector(`.sim-year-input[data-yr="${yrStr}"][data-yfactor="broadcastPct"]`);
+                    if (partner) partner.value = String(Math.round(100 - num));
+                } else if (fKey === 'pricePremPct' && rebuildMatrix) {
+                    num = Math.min(100, Math.max(50, num));
+                }
+                if (!cfg.yearOverrides[yrStr]) cfg.yearOverrides[yrStr] = {};
+                cfg.yearOverrides[yrStr][storeKey] = num;
+            }
+            cfg.activePreset = 'custom';
+            renderAll({ preserveYearMatrixFocus: !rebuildMatrix });
+        };
+        inp.addEventListener('input', () => handleEdit(false));
+        inp.addEventListener('change', () => handleEdit(true));
+    });
+}
+
+function renderSimulatorCharts(sc, baseSc, wf) {
+    // Simulator Chart 1: Baseline vs. Simulated Trajectory (executive gradients, pill value badges & smooth updates)
+    const ctxComp = document.getElementById('chartSimComparison');
+    if (ctxComp) {
+        const simDryEq = sc.part1_organic_purchases_mt.total.map(v => Math.round(v));
+        const baseDryEq = baseSc.part1_organic_purchases_mt.total.map(v => Math.round(v));
+        const physWeighed = sc.wet_dry_breakdown.total_physical_weighed_mt.map(v => Math.round(v));
+        const hasWet = sc.wet_dry_breakdown.wet_share_pct.some(p => p > 0);
+
+        const sumSim = simDryEq.reduce((a, b) => a + b, 0);
+        const sumBase = baseDryEq.reduce((a, b) => a + b, 0);
+        const sumDelta = sumSim - sumBase;
+
+        const trajBadge = document.getElementById('simTrajSummaryBadge');
+        if (trajBadge) {
+            if (sumDelta === 0) {
+                trajBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200 tabular-nums shrink-0';
+                trajBadge.textContent = `8-Yr Total: ${sumSim.toLocaleString()} MT`;
+            } else if (sumDelta > 0) {
+                trajBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums shrink-0';
+                trajBadge.textContent = `8-Yr: ${sumSim.toLocaleString()} MT (+${sumDelta.toLocaleString()} MT)`;
+            } else {
+                trajBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200 tabular-nums shrink-0';
+                trajBadge.textContent = `8-Yr: ${sumSim.toLocaleString()} MT (${sumDelta.toLocaleString()} MT)`;
+            }
+        }
+        const wetLeg = document.getElementById('simTrajWetLegend');
+        if (wetLeg) wetLeg.classList.toggle('hidden', !hasWet);
+
+        const makeTrajBarFill = (context) => {
+            const chart = context.chart;
+            const st = chart.$simState || { simDryEq, baseDryEq };
+            const idx = context.dataIndex;
+            const diff = (st.simDryEq[idx] || 0) - (st.baseDryEq[idx] || 0);
+
+            let topColor = '#0284c7';
+            let botColor = '#38bdf8';
+            if (idx === 0 && diff === 0) {
+                topColor = '#475569';
+                botColor = '#94a3b8';
+            } else if (diff > 0) {
+                topColor = '#059669';
+                botColor = '#34d399';
+            } else if (diff < 0) {
+                topColor = '#e11d48';
+                botColor = '#fb7185';
+            }
+
+            const area = chart.chartArea;
+            if (!area || !chart.ctx || typeof chart.ctx.createLinearGradient !== 'function') return topColor;
+            const grad = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+            grad.addColorStop(0, topColor);
+            grad.addColorStop(1, botColor);
+            return grad;
+        };
+
+        const barBorders = simDryEq.map((v, idx) => {
+            const diff = v - baseDryEq[idx];
+            if (idx === 0 && diff === 0) return '#334155';
+            if (diff > 0) return '#047857';
+            if (diff < 0) return '#be123c';
+            return '#0369a1';
+        });
+
+        const maxVal = Math.max(...simDryEq, ...baseDryEq, ...(hasWet ? physWeighed : [0]), 4500);
+        const sugMaxComp = Math.ceil((maxVal * 1.18) / 500) * 500;
+
+        const datasets = [
+            {
+                type: 'bar',
+                label: 'Simulated (MT)',
+                data: simDryEq,
+                backgroundColor: makeTrajBarFill,
+                borderColor: barBorders,
+                borderWidth: 1,
+                borderRadius: { topLeft: 7, topRight: 7 },
+                barPercentage: 0.56,
+                categoryPercentage: 0.82,
+                order: 2
+            },
+            {
+                type: 'line',
+                label: 'Baseline (MT)',
+                data: baseDryEq,
+                borderColor: '#334155',
+                backgroundColor: '#334155',
+                borderWidth: 2.5,
+                pointRadius: 4,
+                pointHoverRadius: 6,
+                pointBackgroundColor: '#ffffff',
+                pointBorderColor: '#334155',
+                pointBorderWidth: 2,
+                tension: 0.42,
+                cubicInterpolationMode: 'monotone',
+                order: 1
+            }
+        ];
+
+        if (hasWet) {
+            datasets.push({
+                type: 'line',
+                label: 'Physical Wet+Dry (MT)',
+                data: physWeighed,
+                borderColor: '#d97706',
+                backgroundColor: '#d97706',
+                borderWidth: 2.4,
+                pointRadius: 4,
+                pointHoverRadius: 6,
+                pointBackgroundColor: '#fffbeb',
+                pointBorderColor: '#d97706',
+                pointBorderWidth: 2,
+                tension: 0.28,
+                order: 0
+            });
+        }
+
+        if (charts.simComparison && typeof charts.simComparison.update === 'function') {
+            charts.simComparison.$simState = { simDryEq, baseDryEq, physWeighed, hasWet };
+            charts.simComparison.data.labels = sc.years.map(String);
+            charts.simComparison.data.datasets = datasets;
+            charts.simComparison.options.scales.y.suggestedMax = sugMaxComp;
+            charts.simComparison.update();
+        } else {
+            const drawPill = (ctx, x, y, w, h, r) => {
+                ctx.beginPath();
+                ctx.moveTo(x + r, y);
+                ctx.lineTo(x + w - r, y);
+                ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+                ctx.lineTo(x + w, y + h - r);
+                ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+                ctx.lineTo(x + r, y + h);
+                ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+                ctx.lineTo(x, y + r);
+                ctx.quadraticCurveTo(x, y, x + r, y);
+                ctx.closePath();
+            };
+
+            const trajValuePlugin = {
+                id: 'trajValueLabels',
+                afterDatasetsDraw(chart) {
+                    const { ctx, scales } = chart;
+                    const st = chart.$simState || { simDryEq, baseDryEq, physWeighed, hasWet };
+                    const metaBar = chart.getDatasetMeta(0);
+                    if (!metaBar || !metaBar.data || !scales.y) return;
+
+                    ctx.save();
+                    ctx.font = '700 10px Inter, system-ui, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+
+                    metaBar.data.forEach((bar, idx) => {
+                        const simV = st.simDryEq[idx];
+                        const baseV = st.baseDryEq[idx];
+                        if (simV === undefined) return;
+                        const diff = simV - baseV;
+
+                        // Position pill neatly above the highest visual point (bar, baseline dot, or wet line)
+                        const topRef = Math.max(simV, baseV, st.hasWet ? (st.physWeighed[idx] || 0) : 0);
+                        const topY = scales.y.getPixelForValue(topRef);
+                        const txt = simV.toLocaleString();
+
+                        let pillBg = '#f0f9ff';
+                        let pillBorder = '#bae6fd';
+                        let txtColor = '#0369a1';
+                        if (idx === 0 && diff === 0) {
+                            pillBg = '#f1f5f9';
+                            pillBorder = '#cbd5e1';
+                            txtColor = '#334155';
+                        } else if (diff > 0) {
+                            pillBg = '#ecfdf5';
+                            pillBorder = '#6ee7b7';
+                            txtColor = '#047857';
+                        } else if (diff < 0) {
+                            pillBg = '#fff1f2';
+                            pillBorder = '#fda4af';
+                            txtColor = '#be123c';
+                        }
+
+                        const textW = ctx.measureText(txt).width;
+                        const pillW = textW + 11;
+                        const pillH = 17;
+                        const pillX = bar.x - pillW / 2;
+                        const pillY = topY - pillH - 8;
+
+                        drawPill(ctx, pillX, pillY, pillW, pillH, 8.5);
+                        ctx.fillStyle = pillBg;
+                        ctx.fill();
+                        ctx.lineWidth = 1;
+                        ctx.strokeStyle = pillBorder;
+                        ctx.stroke();
+
+                        ctx.fillStyle = txtColor;
+                        ctx.fillText(txt, bar.x, pillY + pillH / 2 + 0.5);
+                    });
+                    ctx.restore();
+                }
+            };
+
+            charts.simComparison = new Chart(ctxComp, {
+                type: 'bar',
+                data: { labels: sc.years.map(String), datasets },
+                plugins: [trajValuePlugin],
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: { duration: 200 },
+                    layout: { padding: { top: 24, right: 6, left: 2, bottom: 0 } },
+                    interaction: { mode: 'index', intersect: false },
+                    scales: {
+                        x: {
+                            grid: { display: false },
+                            border: { color: '#e2e8f0' },
+                            ticks: { font: { size: 11, weight: '700' }, color: '#334155', padding: 6 }
+                        },
+                        y: {
+                            min: 0,
+                            suggestedMax: sugMaxComp,
+                            border: { display: false },
+                            grid: { color: 'rgba(148, 163, 184, 0.14)' },
+                            title: { display: true, text: 'Volume (MT)', font: { size: 11, weight: '600' }, color: '#64748b' },
+                            ticks: {
+                                maxTicksLimit: 6,
+                                callback: v => v.toLocaleString(),
+                                font: { size: 10.5 },
+                                color: '#64748b'
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            backgroundColor: 'rgba(15, 23, 42, 0.94)',
+                            padding: 11,
+                            cornerRadius: 8,
+                            callbacks: {
+                                label: (ctx) => ` ${ctx.dataset.label}: ${Math.round(ctx.parsed.y).toLocaleString()} MT`,
+                                footer: (items) => {
+                                    const st = items[0].chart.$simState || { simDryEq, baseDryEq };
+                                    const idx = items[0].dataIndex;
+                                    const diff = st.simDryEq[idx] - st.baseDryEq[idx];
+                                    const pct = st.baseDryEq[idx] > 0 ? ((diff / st.baseDryEq[idx]) * 100).toFixed(1) : '0.0';
+                                    return `Difference vs. Baseline: ${diff >= 0 ? '+' : ''}${diff.toLocaleString()} MT (${diff >= 0 ? '+' : ''}${pct}%)`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            charts.simComparison.$simState = { simDryEq, baseDryEq, physWeighed, hasWet };
+        }
+    }
+
+    // Simulator Chart 2: 2033 Factor Impact Bridge Waterfall (+/- MT, executive gradients, connectors & pills)
+    const ctxWf = document.getElementById('chartSimWaterfall');
+    if (ctxWf && wf) {
+        const steps = wf.steps;
+        const netDelta = wf.simulated_mt - wf.baseline_mt;
+        const netPct = wf.baseline_mt > 0 ? ((netDelta / wf.baseline_mt) * 100).toFixed(1) : '0.0';
+
+        // Update card header Net Impact pill
+        const netBadge = document.getElementById('simWfNetBadge');
+        if (netBadge) {
+            if (netDelta === 0) {
+                netBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200 tabular-nums shrink-0';
+                netBadge.textContent = 'Net: 0 MT (Baseline)';
+            } else if (netDelta > 0) {
+                netBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 tabular-nums shrink-0';
+                netBadge.textContent = `Net: +${netDelta.toLocaleString()} MT (+${netPct}%)`;
+            } else {
+                netBadge.className = 'inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-50 text-rose-800 border border-rose-200 tabular-nums shrink-0';
+                netBadge.textContent = `Net: ${netDelta.toLocaleString()} MT (${netPct}%)`;
+            }
+        }
+
+        const labelMap = {
+            'Baseline': ['2033', 'Baseline'],
+            'Register & Compliance': ['Register &', 'Compliance'],
+            'Area & Yield': ['Area &', 'Yield'],
+            'Weather / Soil / Plant': ['Weather, Soil', '& Planting'],
+            'On-Time Harvest': ['On-Time', 'Harvest'],
+            'Price Premium': ['Price', 'Premium'],
+            'Wet Paddy': ['Wet', 'Paddy'],
+            'Simulated 2033': ['Simulated', '2033']
+        };
+        const multiLabels = steps.map(s => labelMap[s.label] || s.label);
+
+        const barData = steps.map(s => {
+            if (s.isTotal) return [0, s.end];
+            if (s.delta === 0) return [s.start, s.start]; // Drawn as a crisp node on the bridge line
+            return [Math.min(s.start, s.end), Math.max(s.start, s.end)];
+        });
+
+        const makeBarFill = (context) => {
+            const chart = context.chart;
+            const curSteps = chart.$wfSteps || steps;
+            const idx = context.dataIndex;
+            const s = curSteps[idx];
+            if (!s) return '#94a3b8';
+            if (!s.isTotal && s.delta === 0) return 'rgba(148, 163, 184, 0)';
+
+            const curNet = (curSteps[curSteps.length - 1]?.end || 0) - (curSteps[0]?.end || 0);
+            let topColor = '#0284c7';
+            let botColor = '#38bdf8';
+            if (idx === 0) {
+                topColor = '#334155';
+                botColor = '#64748b';
+            } else if (s.isTotal) {
+                if (curNet > 0) { topColor = '#059669'; botColor = '#14b8a6'; }
+                else if (curNet < 0) { topColor = '#e11d48'; botColor = '#f97316'; }
+                else { topColor = '#0284c7'; botColor = '#38bdf8'; }
+            } else if (s.delta > 0) {
+                topColor = '#059669';
+                botColor = '#34d399';
+            } else {
+                topColor = '#e11d48';
+                botColor = '#fb7185';
+            }
+
+            const area = chart.chartArea;
+            if (!area || !chart.ctx || typeof chart.ctx.createLinearGradient !== 'function') return topColor;
+            const grad = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+            grad.addColorStop(0, topColor);
+            grad.addColorStop(1, botColor);
+            return grad;
+        };
+
+        const borderColors = steps.map((s, idx) => {
+            if (idx === 0) return '#1e293b';
+            if (s.isTotal) return netDelta > 0 ? '#047857' : (netDelta < 0 ? '#be123c' : '#0369a1');
+            if (s.delta > 0) return '#047857';
+            if (s.delta < 0) return '#be123c';
+            return 'transparent';
+        });
+
+        const maxWf = Math.max(...steps.map(s => Math.max(s.start, s.end)), 5000);
+        const sugMax = Math.ceil((maxWf * 1.18) / 500) * 500;
+
+        if (charts.simWaterfall && typeof charts.simWaterfall.update === 'function') {
+            charts.simWaterfall.$wfSteps = steps;
+            charts.simWaterfall.$wfBase = wf.baseline_mt;
+            charts.simWaterfall.data.labels = multiLabels;
+            charts.simWaterfall.data.datasets[0].data = barData;
+            charts.simWaterfall.data.datasets[0].borderColor = borderColors;
+            charts.simWaterfall.options.scales.y.suggestedMax = sugMax;
+            charts.simWaterfall.update();
+        } else {
+            const drawRoundedRect = (ctx, x, y, w, h, r) => {
+                ctx.beginPath();
+                ctx.moveTo(x + r, y);
+                ctx.lineTo(x + w - r, y);
+                ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+                ctx.lineTo(x + w, y + h - r);
+                ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+                ctx.lineTo(x + r, y + h);
+                ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+                ctx.lineTo(x, y + r);
+                ctx.quadraticCurveTo(x, y, x + r, y);
+                ctx.closePath();
+            };
+
+            const wfVisualPlugin = {
+                id: 'wfVisuals',
+                beforeDatasetsDraw(chart) {
+                    const { ctx, scales, chartArea } = chart;
+                    const curSteps = chart.$wfSteps || steps;
+                    const baseVal = chart.$wfBase || wf.baseline_mt;
+                    const metaBar = chart.getDatasetMeta(0);
+                    if (!metaBar || !metaBar.data || !scales.y || !chartArea) return;
+
+                    ctx.save();
+                    // 1. Subtle horizontal Baseline reference line
+                    const baseY = scales.y.getPixelForValue(baseVal);
+                    ctx.strokeStyle = 'rgba(100, 116, 139, 0.28)';
+                    ctx.lineWidth = 1.25;
+                    ctx.setLineDash([5, 4]);
+                    ctx.beginPath();
+                    ctx.moveTo(chartArea.left, baseY);
+                    ctx.lineTo(chartArea.right, baseY);
+                    ctx.stroke();
+
+                    // 2. Step-to-step bridge connector lines
+                    ctx.strokeStyle = 'rgba(148, 163, 184, 0.72)';
+                    ctx.lineWidth = 1.4;
+                    ctx.setLineDash([3, 3]);
+                    for (let i = 0; i < metaBar.data.length - 1; i++) {
+                        const cur = metaBar.data[i];
+                        const nxt = metaBar.data[i + 1];
+                        const sCur = curSteps[i];
+                        if (!cur || !nxt || !sCur) continue;
+                        const yConn = scales.y.getPixelForValue(sCur.end);
+                        const halfWCur = (cur.width || 24) / 2;
+                        const halfWNxt = (nxt.width || 24) / 2;
+                        const xStart = (!sCur.isTotal && sCur.delta === 0) ? cur.x + 5 : cur.x + halfWCur;
+                        const sNxt = curSteps[i + 1];
+                        const xEnd = (!sNxt.isTotal && sNxt.delta === 0) ? nxt.x - 5 : nxt.x - halfWNxt;
+                        if (xEnd > xStart) {
+                            ctx.beginPath();
+                            ctx.moveTo(xStart, yConn);
+                            ctx.lineTo(xEnd, yConn);
+                            ctx.stroke();
+                        }
+                    }
+                    ctx.restore();
+                },
+                afterDatasetsDraw(chart) {
+                    const { ctx, scales } = chart;
+                    const curSteps = chart.$wfSteps || steps;
+                    const metaBar = chart.getDatasetMeta(0);
+                    if (!metaBar || !metaBar.data || !scales.y) return;
+
+                    ctx.save();
+                    ctx.font = '700 10.5px Inter, system-ui, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+
+                    metaBar.data.forEach((bar, idx) => {
+                        const s = curSteps[idx];
+                        if (!s) return;
+
+                        // Draw clean circular node on the bridge line for 0-change steps
+                        if (!s.isTotal && s.delta === 0) {
+                            const nodeY = scales.y.getPixelForValue(s.start);
+                            ctx.beginPath();
+                            ctx.arc(bar.x, nodeY, 4.5, 0, Math.PI * 2);
+                            ctx.fillStyle = '#ffffff';
+                            ctx.fill();
+                            ctx.lineWidth = 2;
+                            ctx.strokeStyle = '#94a3b8';
+                            ctx.stroke();
+                        }
+
+                        // Draw sleek pill value badge above each bar / node
+                        const topVal = Math.max(s.start, s.end);
+                        const topY = scales.y.getPixelForValue(topVal);
+                        const txt = s.isTotal
+                            ? s.end.toLocaleString()
+                            : (s.delta > 0 ? `+${s.delta.toLocaleString()}` : (s.delta < 0 ? s.delta.toLocaleString() : '0'));
+
+                        let pillBg = '#f1f5f9';
+                        let pillBorder = '#cbd5e1';
+                        let txtColor = '#64748b';
+                        if (s.isTotal) {
+                            pillBg = idx === 0 ? '#f1f5f9' : '#e0f2fe';
+                            pillBorder = idx === 0 ? '#cbd5e1' : '#7dd3fc';
+                            txtColor = '#0f172a';
+                            if (idx > 0) {
+                                const curNet = s.end - (curSteps[0]?.end || 0);
+                                if (curNet > 0) { pillBg = '#ecfdf5'; pillBorder = '#6ee7b7'; txtColor = '#065f46'; }
+                                else if (curNet < 0) { pillBg = '#fff1f2'; pillBorder = '#fda4af'; txtColor = '#9f1239'; }
+                            }
+                        } else if (s.delta > 0) {
+                            pillBg = '#ecfdf5';
+                            pillBorder = '#6ee7b7';
+                            txtColor = '#047857';
+                        } else if (s.delta < 0) {
+                            pillBg = '#fff1f2';
+                            pillBorder = '#fda4af';
+                            txtColor = '#be123c';
+                        }
+
+                        const textW = ctx.measureText(txt).width;
+                        const padX = s.delta === 0 && !s.isTotal ? 6 : 7;
+                        const pillW = textW + padX * 2;
+                        const pillH = 18;
+                        const pillX = bar.x - pillW / 2;
+                        const pillY = topY - pillH - ((!s.isTotal && s.delta === 0) ? 9 : 6);
+
+                        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 9);
+                        ctx.fillStyle = pillBg;
+                        ctx.fill();
+                        ctx.lineWidth = 1;
+                        ctx.strokeStyle = pillBorder;
+                        ctx.stroke();
+
+                        ctx.fillStyle = txtColor;
+                        ctx.fillText(txt, bar.x, pillY + pillH / 2 + 0.5);
+                    });
+                    ctx.restore();
+                }
+            };
+
+            charts.simWaterfall = new Chart(ctxWf, {
+                type: 'bar',
+                data: {
+                    labels: multiLabels,
+                    datasets: [{
+                        label: '2033 Impact (MT)',
+                        data: barData,
+                        backgroundColor: makeBarFill,
+                        borderColor: borderColors,
+                        borderWidth: 1,
+                        borderRadius: 7,
+                        borderSkipped: false,
+                        barPercentage: 0.56,
+                        categoryPercentage: 0.84
+                    }]
+                },
+                plugins: [wfVisualPlugin],
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    animation: { duration: 200 },
+                    layout: { padding: { top: 24, right: 6, left: 2, bottom: 0 } },
+                    scales: {
+                        x: {
+                            grid: { display: false },
+                            border: { color: '#e2e8f0' },
+                            ticks: {
+                                font: { size: 10, weight: '600' },
+                                color: '#475569',
+                                maxRotation: 0,
+                                minRotation: 0,
+                                autoSkip: false,
+                                padding: 6
+                            }
+                        },
+                        y: {
+                            min: 0,
+                            suggestedMax: sugMax,
+                            border: { display: false },
+                            grid: { color: 'rgba(148, 163, 184, 0.14)' },
+                            title: { display: true, text: '2033 Purchases (MT)', font: { size: 11, weight: '600' }, color: '#64748b' },
+                            ticks: { callback: v => v.toLocaleString(), font: { size: 10.5 }, color: '#64748b' }
+                        }
+                    },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            backgroundColor: 'rgba(15, 23, 42, 0.94)',
+                            padding: 11,
+                            cornerRadius: 8,
+                            callbacks: {
+                                title: (items) => {
+                                    const curSteps = items[0].chart.$wfSteps || steps;
+                                    const s = curSteps[items[0].dataIndex];
+                                    return s ? s.label : '';
+                                },
+                                label: (ctx) => {
+                                    const curSteps = ctx.chart.$wfSteps || steps;
+                                    const baseVal = ctx.chart.$wfBase || wf.baseline_mt;
+                                    const s = curSteps[ctx.dataIndex];
+                                    if (s.isTotal) {
+                                        const pct = baseVal > 0 && ctx.dataIndex > 0
+                                            ? ` (${s.end - baseVal >= 0 ? '+' : ''}${(((s.end - baseVal) / baseVal) * 100).toFixed(1)}% vs. Baseline)`
+                                            : '';
+                                        return ` Total: ${s.end.toLocaleString()} MT${pct}`;
+                                    }
+                                    const pctD = baseVal > 0 ? ((s.delta / baseVal) * 100).toFixed(1) : '0.0';
+                                    return ` Impact: ${s.delta >= 0 ? '+' : ''}${s.delta.toLocaleString()} MT (${s.delta >= 0 ? '+' : ''}${pctD}%) • ${s.start.toLocaleString()} → ${s.end.toLocaleString()} MT`;
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+            charts.simWaterfall.$wfSteps = steps;
+            charts.simWaterfall.$wfBase = wf.baseline_mt;
+        }
+    }
 }
 
 // 1. KPI Scorecards
@@ -272,13 +1275,17 @@ function renderCharts(sc, hist, allScenarios, meta) {
 
     // Chart A1: Actuals (2022–2025) + Forecast Zone (2026–2033)
     const combinedYears = [...hYears.map(String), ...fYears.map(String)];
-    const getHistVarMT = (vk) => hYears.map(y => hist.organic_sales[String(y)].actual_kg[vk] / 1000);
+    const getHistVarMT = (vk) => hYears.map((y, idx) => (idx === 4 && sc.is_actual && !sc.is_actual[0])
+        ? (sc.part1_organic_purchases_kg[vk][0] / 1000)
+        : (hist.organic_sales[String(y)].actual_kg[vk] / 1000));
     const getProjVarMT = (vk) => sc.part1_organic_purchases_kg[vk].slice(1).map(v => v / 1000);
 
     const fullPR = [...getHistVarMT('phka_rumduol'), ...getProjVarMT('phka_rumduol')];
     const fullWR = [...getHistVarMT('white_rice'), ...getProjVarMT('white_rice')];
     const fullRJ = [...getHistVarMT('red_jasmine'), ...getProjVarMT('red_jasmine')];
     const fullSD = [...getHistVarMT('seed'), ...getProjVarMT('seed')];
+    const maxTrajTot = Math.max(...combinedYears.map((_, i) => fullPR[i] + fullWR[i] + fullRJ[i] + fullSD[i]), 4427);
+    const trajYMax = maxTrajTot > 4650 ? Math.ceil((maxTrajTot * 1.12) / 500) * 500 : 5000;
 
     const forecastDividerPlugin = {
         id: 'forecastDivider',
@@ -350,7 +1357,7 @@ function renderCharts(sc, hist, allScenarios, meta) {
                     y: {
                         stacked: true,
                         min: 0,
-                        max: 5000,
+                        max: trajYMax,
                         border: { display: false },
                         grid: { color: 'rgba(148, 163, 184, 0.16)' },
                         title: { display: true, text: 'Volume (MT)', font: { size: 11, weight: '600' }, color: '#64748b' },
@@ -724,15 +1731,31 @@ function renderCharts(sc, hist, allScenarios, meta) {
     if (charts.scenarios) charts.scenarios.destroy();
     const ctxScen = document.getElementById('chartScenarios');
     if (ctxScen) {
+        const scenDatasets = [
+            { label: 'Best Case (650 new/yr, 9.0% NC)', data: allScenarios.optimistic.part1_organic_purchases_mt.total.map(v => Math.round(v)), borderColor: '#059669', backgroundColor: '#059669', borderWidth: 2.5, tension: 0.35, pointRadius: 3.5, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 1.5 },
+            { label: 'Main Plan (500 new/yr, 11.59% NC)', data: allScenarios.baseline.part1_organic_purchases_mt.total.map(v => Math.round(v)), borderColor: '#0284c7', backgroundColor: '#0284c7', borderWidth: 3, tension: 0.35, pointRadius: 3.5, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 1.5 },
+            { label: 'Risk Case (400 new/yr, 15.13% NC)', data: allScenarios.conservative.part1_organic_purchases_mt.total.map(v => Math.round(v)), borderColor: '#e11d48', backgroundColor: '#e11d48', borderWidth: 2.5, tension: 0.35, pointRadius: 3.5, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 1.5 }
+        ];
+        if (sc.is_simulated) {
+            scenDatasets.push({
+                label: 'Active Simulation (10-Factor)',
+                data: sc.part1_organic_purchases_mt.total.map(v => Math.round(v)),
+                borderColor: '#7c3aed',
+                backgroundColor: '#7c3aed',
+                borderDash: [6, 4],
+                borderWidth: 3,
+                tension: 0.35,
+                pointRadius: 4,
+                pointHoverRadius: 6.5,
+                pointBorderColor: '#fff',
+                pointBorderWidth: 1.5
+            });
+        }
         charts.scenarios = new Chart(ctxScen, {
             type: 'line',
             data: {
                 labels: sc.years.map(String),
-                datasets: [
-                    { label: 'Best Case (650 new/yr, 9.0% NC)', data: allScenarios.optimistic.part1_organic_purchases_mt.total.map(v => Math.round(v)), borderColor: '#059669', backgroundColor: '#059669', borderWidth: 2.5, tension: 0.35, pointRadius: 3.5, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 1.5 },
-                    { label: 'Main Plan (500 new/yr, 11.59% NC)', data: allScenarios.baseline.part1_organic_purchases_mt.total.map(v => Math.round(v)), borderColor: '#0284c7', backgroundColor: '#0284c7', borderWidth: 3, tension: 0.35, pointRadius: 3.5, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 1.5 },
-                    { label: 'Risk Case (400 new/yr, 15.13% NC)', data: allScenarios.conservative.part1_organic_purchases_mt.total.map(v => Math.round(v)), borderColor: '#e11d48', backgroundColor: '#e11d48', borderWidth: 2.5, tension: 0.35, pointRadius: 3.5, pointHoverRadius: 6, pointBorderColor: '#fff', pointBorderWidth: 1.5 }
-                ]
+                datasets: scenDatasets
             },
             options: {
                 responsive: true,
@@ -871,7 +1894,8 @@ function renderMasterTable(sc, meta) {
         return arr.map((v, idx) => {
             const yr = years[idx];
             const cnt = f[fKey][idx];
-            if (idx === 0) {
+            const locked0 = idx === 0 && (!sc.is_actual || sc.is_actual[0]);
+            if (locked0) {
                 return formulaCell(
                     fmtVol(v),
                     `${label} • 2026 (Allocated Actual)`,
@@ -881,17 +1905,74 @@ function renderMasterTable(sc, meta) {
                     'bg-slate-50/70 border-r border-slate-200/80 font-medium text-slate-800'
                 );
             }
-            const calc = `${cnt.toLocaleString()} ${stageShort} × 4,420 kg ÷ 1,000 = ${fmtVol(v)} MT`;
+            const hKg = sc.agronomy_by_year ? sc.agronomy_by_year[idx].harvest_kg_per_farmer : 4420;
+            const calc = `${cnt.toLocaleString()} ${stageShort} × ${hKg.toLocaleString()} kg ÷ 1,000 = ${fmtVol(v)} MT`;
             return formulaCell(
                 fmtVol(v),
                 `${label} • ${yr} (Projected)`,
                 calc,
-                `=ROUND( Farmers[${stageShort}] × 4,420 kg ÷ 1,000, 0 )`,
+                `=ROUND( Farmers[${stageShort}] × ${hKg.toLocaleString()} kg ÷ 1,000, 0 )`,
                 `Why: Total crop produced across all 5 varieties (incl. Sticky Rice); incentives pay 40% on the 4 eligible varieties only.`,
-                'text-slate-700'
+                idx === 0 ? 'bg-slate-50/70 border-r border-slate-200/80 font-medium text-slate-800' : 'text-slate-700'
             );
         }).join('');
     };
+
+    const wd = sc.wet_dry_breakdown;
+    const hasWetSplit = wd && wd.wet_share_pct.some(p => p > 0);
+    const wetSplitRowsHtml = hasWetSplit ? `
+        <tr class="group bg-slate-50/60 hover:bg-slate-100/70 text-slate-700 transition-colors">
+            ${labelCell('↳ Dry Paddy Purchased (MT)', '#0284c7', 'bg-slate-50 group-hover:bg-slate-100/80', 'pl-9 pr-5 py-2 text-xs font-medium text-slate-600')}
+            ${wd.dry_paddy_mt.map((v, idx) => {
+                const dryPct = 100 - wd.wet_share_pct[idx];
+                return formulaCell(
+                    fmtVol(v),
+                    `Dry Paddy • ${years[idx]}`,
+                    `${fmtVol(p1Mt.total[idx])} MT × ${dryPct}% dry share = ${fmtVol(v)} MT`,
+                    `=ROUND( Total MT × (1 - Wet%), 0 )`,
+                    '',
+                    idx === 0 ? 'py-2 text-xs bg-slate-100/60 border-r border-slate-200/80 text-slate-700' : 'py-2 text-xs text-slate-600'
+                );
+            }).join('')}
+        </tr>
+        <tr class="group bg-slate-50/60 hover:bg-slate-100/70 text-slate-700 transition-colors">
+            ${labelCell('↳ Wet Paddy — Converted Dry (MT)', '#0d9488', 'bg-slate-50 group-hover:bg-slate-100/80', 'pl-9 pr-5 py-2 text-xs font-medium text-slate-600')}
+            ${wd.wet_dry_eq_mt.map((v, idx) => formulaCell(
+                fmtVol(v),
+                `Wet Paddy (Converted Dry) • ${years[idx]}`,
+                `${fmtVol(p1Mt.total[idx])} MT × ${wd.wet_share_pct[idx]}% wet share = ${fmtVol(v)} MT`,
+                `=ROUND( Total MT × Wet%, 0 )`,
+                '',
+                idx === 0 ? 'py-2 text-xs bg-slate-100/60 border-r border-slate-200/80 text-slate-700' : 'py-2 text-xs text-slate-600'
+            )).join('')}
+        </tr>
+        <tr class="group bg-amber-50/65 hover:bg-amber-100/50 text-amber-950 border-b border-amber-200/70 transition-colors">
+            ${labelCell(`↳ Wet Paddy Collected — Gross Weight (MT, ${wd.moisture_shrink_pct}% shrink)`, '#d97706', 'bg-amber-50 group-hover:bg-amber-100/70', 'pl-9 pr-5 py-2 text-xs font-semibold text-amber-900')}
+            ${wd.wet_gross_mt.map((v, idx) => formulaCell(
+                fmtVol(v),
+                `Gross Wet Paddy Collected • ${years[idx]}`,
+                `${fmtVol(wd.wet_dry_eq_mt[idx])} MT ÷ ${(1 - wd.moisture_shrink_pct / 100).toFixed(2)} = ${fmtVol(v)} MT fresh wet`,
+                `=ROUND( Wet Converted MT ÷ (1 - ${wd.moisture_shrink_pct}%), 0 )`,
+                '',
+                idx === 0 ? 'py-2 text-xs bg-amber-100/60 border-r border-amber-200/80 font-semibold' : 'py-2 text-xs font-semibold'
+            )).join('')}
+        </tr>
+    ` : '';
+
+    const pb = sc.procurement_budget;
+    const budgetRowHtml = (pb && pb.enabled) ? `
+        <tr class="group bg-purple-50/75 hover:bg-purple-100/50 font-bold text-purple-950 border-b border-purple-200 transition-colors">
+            ${labelCell('Est. Organic Purchase Budget ($ USD)', '#9333ea', 'bg-purple-50 group-hover:bg-purple-100/70', 'px-5 py-2.5 font-bold text-purple-950')}
+            ${pb.total_usd.map((v, idx) => formulaCell(
+                `$${v.toLocaleString()}`,
+                `Est. Organic Purchase Cost • ${years[idx]}`,
+                `${pb.total_million_khr[idx].toLocaleString()}M KHR ÷ 4,100 = $${v.toLocaleString()} USD`,
+                `=ROUND( SUM(4 Var kg × KHR/kg) ÷ 4,100, 0 )`,
+                '',
+                idx === 0 ? 'py-2.5 bg-purple-100/60 border-r border-purple-200/80 font-bold' : 'py-2.5 font-bold'
+            )).join('')}
+        </tr>
+    ` : '';
 
     let html = `
         <table class="w-full text-[13.5px] text-left border-collapse">
@@ -906,7 +1987,8 @@ function renderMasterTable(sc, meta) {
                 <tr class="group bg-emerald-50/85 hover:bg-emerald-100/50 font-bold text-emerald-950 border-y border-emerald-200 transition-colors">
                     ${labelCell('Total Organic Volume', null, 'bg-emerald-50 group-hover:bg-emerald-100/80', 'px-5 py-3 font-bold text-emerald-950')}
                     ${p1Mt.total.map((v, idx) => {
-                        const calc = idx === 0
+                        const locked0 = idx === 0 && (!sc.is_actual || sc.is_actual[0]);
+                        const calc = locked0
                             ? `2026 Audited Actual = ${fmtVol(v)} MT`
                             : `${fmtVol(cmp.existing_volume_mt[idx])} (Exist) + ${fmtVol(cmp.graduated_volume_mt[idx])} (Grad) = ${fmtVol(v)} MT`;
                         return formulaCell(
@@ -921,6 +2003,8 @@ function renderMasterTable(sc, meta) {
                         );
                     }).join('')}
                 </tr>
+                ${wetSplitRowsHtml}
+                ${budgetRowHtml}
 
                 <!-- Part 2 -->
                 ${sectionRow(`Part 2: Conversion &amp; Transition Harvest (${unit})`, 'bg-sky-500', 'bg-sky-50/45', 'text-sky-950', 'border-y border-sky-200/70')}
@@ -946,15 +2030,34 @@ function renderMasterTable(sc, meta) {
                 ${sectionRow('Part 3: Farmers', 'bg-amber-500', 'bg-amber-50/45', 'text-amber-950', 'border-y border-amber-200/70')}
                 <tr class="group hover:bg-slate-50/90 transition-colors">
                     ${labelCell('Transition Year 0 (WF)', '#7c3aed')}
-                    ${f.transition_yr0.map((v, idx) => formulaCell(v.toLocaleString(), `WF • ${years[idx]}`, idx === 0 ? '2026 Active WF = 332' : `${intake} × ${retPct}% = ${v}`, idx === 0 ? '= 2026 AFL WF' : `=ROUND( Intake × (1 - ${ncPct}% NC), 0 )`, 'Why: Active WF cohort after annual audit NC.', idx === 0 ? 'bg-slate-50/70 border-r border-slate-200/80 font-medium text-slate-800' : 'text-slate-700')).join('')}
+                    ${f.transition_yr0.map((v, idx) => {
+                        const yf = sc.year_factors ? sc.year_factors[idx] : null;
+                        const yrIn = yf ? yf.farmerRegister : intake;
+                        const yrRet = yf ? yf.complianceTrnPct.toFixed(2) : retPct;
+                        const yrNc = yf ? (100 - yf.complianceTrnPct).toFixed(2) : ncPct;
+                        const locked0 = idx === 0 && (!sc.is_actual || sc.is_actual[0]);
+                        return formulaCell(v.toLocaleString(), `WF • ${years[idx]}`, locked0 ? '2026 Active WF = 332' : `${yrIn.toLocaleString()} × ${yrRet}% = ${v.toLocaleString()}`, locked0 ? '= 2026 AFL WF' : `=ROUND( Intake × (1 - ${yrNc}% NC), 0 )`, 'Why: Active WF cohort after annual audit NC.', idx === 0 ? 'bg-slate-50/70 border-r border-slate-200/80 font-medium text-slate-800' : 'text-slate-700');
+                    }).join('')}
                 </tr>
                 <tr class="group hover:bg-slate-50/90 transition-colors">
                     ${labelCell('Transition Year 1 (Ibis I)', '#0284c7')}
-                    ${f.transition_yr1.map((v, idx) => formulaCell(v.toLocaleString(), `Ibis I • ${years[idx]}`, idx === 0 ? '2026 Active Ibis I = 12' : `${f.transition_yr0[idx - 1]} WF × ${retPct}% = ${v}`, idx === 0 ? '= 2026 AFL Ibis I' : `=ROUND( Prev WF × (1 - ${ncPct}% NC), 0 )`, 'Why: Cycle 2 cohort advancing from WF.', idx === 0 ? 'bg-slate-50/70 border-r border-slate-200/80 font-medium text-slate-800' : 'text-slate-700')).join('')}
+                    ${f.transition_yr1.map((v, idx) => {
+                        const yf = sc.year_factors ? sc.year_factors[idx] : null;
+                        const yrRet = yf ? yf.complianceTrnPct.toFixed(2) : retPct;
+                        const yrNc = yf ? (100 - yf.complianceTrnPct).toFixed(2) : ncPct;
+                        const locked0 = idx === 0 && (!sc.is_actual || sc.is_actual[0]);
+                        return formulaCell(v.toLocaleString(), `Ibis I • ${years[idx]}`, locked0 ? '2026 Active Ibis I = 12' : `${f.transition_yr0[idx - 1]} WF × ${yrRet}% = ${v}`, locked0 ? '= 2026 AFL Ibis I' : `=ROUND( Prev WF × (1 - ${yrNc}% NC), 0 )`, 'Why: Cycle 2 cohort advancing from WF.', idx === 0 ? 'bg-slate-50/70 border-r border-slate-200/80 font-medium text-slate-800' : 'text-slate-700');
+                    }).join('')}
                 </tr>
                 <tr class="group hover:bg-slate-50/90 transition-colors">
                     ${labelCell('Transition Year 2 (Ibis II)', '#d97706')}
-                    ${f.transition_yr2.map((v, idx) => formulaCell(v.toLocaleString(), `Ibis II • ${years[idx]}`, idx === 0 ? '2026 Active Ibis II = 413' : `${f.transition_yr1[idx - 1]} Ibis I × ${retPct}% = ${v}`, idx === 0 ? '= 2026 AFL Ibis II' : `=ROUND( Prev Ibis I × (1 - ${ncPct}% NC), 0 )`, 'Why: Cycle 3 cohort advancing to Organic next year.', idx === 0 ? 'bg-slate-50/70 border-r border-slate-200/80 font-medium text-slate-800' : 'text-slate-700')).join('')}
+                    ${f.transition_yr2.map((v, idx) => {
+                        const yf = sc.year_factors ? sc.year_factors[idx] : null;
+                        const yrRet = yf ? yf.complianceTrnPct.toFixed(2) : retPct;
+                        const yrNc = yf ? (100 - yf.complianceTrnPct).toFixed(2) : ncPct;
+                        const locked0 = idx === 0 && (!sc.is_actual || sc.is_actual[0]);
+                        return formulaCell(v.toLocaleString(), `Ibis II • ${years[idx]}`, locked0 ? '2026 Active Ibis II = 413' : `${f.transition_yr1[idx - 1]} Ibis I × ${yrRet}% = ${v}`, locked0 ? '= 2026 AFL Ibis II' : `=ROUND( Prev Ibis I × (1 - ${yrNc}% NC), 0 )`, 'Why: Cycle 3 cohort advancing to Organic next year.', idx === 0 ? 'bg-slate-50/70 border-r border-slate-200/80 font-medium text-slate-800' : 'text-slate-700');
+                    }).join('')}
                 </tr>
                 <tr class="group bg-amber-50/80 hover:bg-amber-100/50 font-bold text-amber-950 border-y border-amber-200 transition-colors">
                     ${labelCell('Total Active Compliant Farmers', null, 'bg-amber-50 group-hover:bg-amber-100/80', 'px-5 py-3 font-bold text-amber-950')}
@@ -962,7 +2065,13 @@ function renderMasterTable(sc, meta) {
                 </tr>
                 <tr class="group bg-rose-50/55 hover:bg-rose-100/40 text-rose-800 transition-colors">
                     ${labelCell('Non-Compliance (NC) Farmers / Projected Exits', '#e11d48', 'bg-rose-50 group-hover:bg-rose-100/60', 'pl-9 pr-5 py-2.5 font-medium text-rose-800')}
-                    ${f.projected_nc_exits.map((v, idx) => formulaCell(v.toLocaleString(), `NC Exits • ${years[idx]}`, idx === 0 ? '2026 Audited NC = 336 (11.59%)' : `Annual ~${ncPct}% exits = ${v.toLocaleString()}`, idx === 0 ? '= general_data [2026 NC]' : `= (Prev Active + ${intake}) - Active`, 'Why: Annual non-compliance attrition.', idx === 0 ? 'bg-rose-100/55 border-r border-rose-200/70 font-medium' : 'font-medium')).join('')}
+                    ${f.projected_nc_exits.map((v, idx) => {
+                        const yf = sc.year_factors ? sc.year_factors[idx] : null;
+                        const yrIn = yf ? yf.farmerRegister : intake;
+                        const yrNc = yf ? (100 - yf.complianceTrnPct).toFixed(2) : ncPct;
+                        const locked0 = idx === 0 && (!sc.is_actual || sc.is_actual[0]);
+                        return formulaCell(v.toLocaleString(), `NC Exits • ${years[idx]}`, locked0 ? '2026 Audited NC = 336 (11.59%)' : `Annual ~${yrNc}% exits = ${v.toLocaleString()}`, locked0 ? '= general_data [2026 NC]' : `= (Prev Active + ${yrIn}) - Active`, 'Why: Annual non-compliance attrition.', idx === 0 ? 'bg-rose-100/55 border-r border-rose-200/70 font-medium' : 'font-medium');
+                    }).join('')}
                 </tr>
             </tbody>
         </table>
@@ -1276,12 +2385,15 @@ function renderTransitionTable(sc) {
     const buildIncCells = (stageLabel, fArr, usdArr, rateKhr) => usdArr.map((v, idx) => {
         const cnt = fArr[idx];
         const valRounded = Math.round(v);
+        const locked0 = idx === 0 && (!sc.is_actual || sc.is_actual[0]);
+        const hKg = locked0 ? 4420 : (sc.agronomy_by_year ? sc.agronomy_by_year[idx].harvest_kg_per_farmer : 4420);
         const eligPct = idx === 0 ? '97.54%' : '96.65%';
-        const effKg = idx === 0 ? 1724.5 : 1708.8;
+        const eligNum = idx === 0 ? 0.975407 : 0.966505;
+        const effKg = Number((hKg * eligNum * 0.40).toFixed(1));
         return tipCell(
             `$${valRounded.toLocaleString()}`,
             `${stageLabel} Incentive • ${years[idx]}`,
-            `${cnt.toLocaleString()} × 4,420 kg × ${eligPct} × 40% × ${rateKhr} ÷ 4,100 = $${valRounded.toLocaleString()}`,
+            `${cnt.toLocaleString()} × ${hKg.toLocaleString()} kg × ${eligPct} × 40% × ${rateKhr} ÷ 4,100 = $${valRounded.toLocaleString()}`,
             `=ROUND( ${stageLabel} × ${effKg} kg × ${rateKhr} ÷ 4,100, 0 )`,
             `Why: Sticky Rice is excluded from incentive calculations; only 4 eligible varieties qualify at ${rateKhr} KHR/kg.`,
             idx === 0 ? 'bg-slate-50/60 border-r border-slate-200/70 font-medium text-slate-800' : 'text-slate-700'
@@ -1393,7 +2505,8 @@ function exportTableExcel(containerId, opts) {
         else if (isSection) { bg = '#f1f5f9'; weight = 'bold'; color = '#0f172a'; }
         else if (rowText.includes('Total Organic Volume') || rowText.includes('Total Active Compliant Farmers')) { bg = '#dcfce7'; weight = 'bold'; color = '#14532d'; }
         else if (rowText.includes('Combined Transition Production')) { bg = '#dbeafe'; weight = 'bold'; color = '#1e3a8a'; }
-        else if (rowText.includes('Total Transition Farmers')) { bg = '#fef3c7'; weight = 'bold'; color = '#78350f'; }
+        else if (rowText.includes('Total Transition Farmers') || rowText.includes('Gross Weight')) { bg = '#fef3c7'; weight = 'bold'; color = '#78350f'; }
+        else if (rowText.includes('Est. Organic Purchase Budget')) { bg = '#f3e8ff'; weight = 'bold'; color = '#581c87'; }
         else if (rowText.includes('Non-Compliance')) { bg = '#ffe4e6'; weight = 'bold'; color = '#9f1239'; }
         else if (isStageGroupRow) { bg = '#f8fafc'; weight = 'bold'; color = '#0f172a'; }
 
@@ -1403,9 +2516,10 @@ function exportTableExcel(containerId, opts) {
             const colspan = cell.getAttribute('colspan');
             const spanAttr = colspan ? ` colspan="${colspan}"` : '';
             const align = cIdx === 0 ? 'left' : 'right';
-            const numClean = raw.replace(/,/g, '');
+            const isUsdCell = raw.startsWith('$');
+            const numClean = raw.replace(/[$,]/g, '');
             const isNumeric = cIdx > 0 && !isHeader && /^-?\d+(\.\d+)?$/.test(numClean);
-            const numFmt = isNumeric ? 'mso-number-format:\\#\\,\\#\\#0;' : '';
+            const numFmt = isNumeric ? (isUsdCell ? 'mso-number-format:\\$\\#\\,\\#\\#0;' : 'mso-number-format:\\#\\,\\#\\#0;') : '';
             const val = isNumeric ? numClean : escHtml(raw);
             rowsHtml += `<td${spanAttr} align="${align}" style="background:${bg};color:${color};font-weight:${weight};border:1px solid #cbd5e1;padding:5px 8px;${numFmt}">${val}</td>`;
         });
