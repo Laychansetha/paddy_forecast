@@ -9,7 +9,9 @@ let dashboardInitialized = false;
 // SHA-256 Credential Hashes (username_lowercase:password)
 const AUTH_HASHES = {
     phil: 'c7c8796d583dbba8e5ce2851c446f852e184353286730ce34c7e9a4878977ab5',
-    admin: '9f3096a1a99c92cd1907e438da425a06a4d38cfdfc9ef3b676bde9809bd2b21c'
+    admin: '9f3096a1a99c92cd1907e438da425a06a4d38cfdfc9ef3b676bde9809bd2b21c',
+    brian: '123afa1134f6d763f13c8e9f1438a090e1eeb04eccd6c5fb8c441fdaf69ac896',
+    setha: '5780931eeb8708ef47ce6adff05b0ed45f0c6710273e3c39c774e3c5aceb5f99'
 };
 
 // Pure-JS SHA-256 (works identically across https://, localhost, and file://)
