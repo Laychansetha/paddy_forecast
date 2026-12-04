@@ -48,7 +48,7 @@ details > summary::-webkit-details-marker {
 /* Split Simulator Workbench: independent left factor scroll + right live graphs pinned cleanly below header */
 @media (min-width: 1024px) {
     .sim-controls-scroll {
-        max-height: calc(100vh - var(--sticky-header-h, 176px) - 28px);
+        max-height: calc(100vh - var(--sticky-header-h, 88px) - 24px);
         overflow-y: auto;
         overscroll-behavior: contain;
         padding-right: 6px;
@@ -56,8 +56,8 @@ details > summary::-webkit-details-marker {
     }
     .sim-charts-sticky {
         position: sticky;
-        top: calc(var(--sticky-header-h, 176px) + 12px);
-        max-height: calc(100vh - var(--sticky-header-h, 176px) - 28px);
+        top: calc(var(--sticky-header-h, 88px) + 10px);
+        max-height: calc(100vh - var(--sticky-header-h, 88px) - 24px);
         overflow-y: auto;
         overscroll-behavior: contain;
         padding-right: 4px;

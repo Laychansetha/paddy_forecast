@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>IRCC Long-Term Paddy Purchase Forecast (2027–2033) — Interactive Dashboard</title>
+    <title>IRCC — Farmer and Paddy Purchase Forecast 2026 - 2033</title>
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Chart.js CDN -->
@@ -23,7 +23,7 @@
             <div class="text-center space-y-4">
                 <img src="assets/ircc-logo.png" alt="Ibis Rice Conservation Company"
                     class="w-44 h-44 object-contain mx-auto">
-                <h1 class="text-xl font-extrabold text-white tracking-tight">Long-Term Paddy Purchase Forecast</h1>
+                <h1 class="text-xl font-extrabold text-white tracking-tight">Farmer and Paddy Purchase Forecast 2026 - 2033</h1>
             </div>
 
             <form id="loginForm" class="space-y-4">
@@ -70,54 +70,53 @@
     <!-- Protected Dashboard Shell -->
     <div id="dashboardShell" class="hidden min-h-screen flex flex-col">
 
-        <!-- Top Navigation & Header -->
+        <!-- Top Navigation & Header (Compact) -->
         <header
-            class="bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white border-b border-emerald-900/50 sticky top-0 z-50 shadow-lg">
-            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 pb-4">
-                <!-- Brand & Title (Centered) -->
-                <div class="text-center pb-4">
+            class="bg-gradient-to-r from-slate-900 via-emerald-950 to-slate-900 text-white border-b border-emerald-900/50 sticky top-0 z-50 shadow-md">
+            <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2">
+                <!-- Brand & Title (Compact Single Row) -->
+                <div class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 pb-1.5">
                     <div
-                        class="inline-flex items-center justify-center gap-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/20">
-                        <span class="inline-block w-2 h-2 rounded-full bg-emerald-400"></span>
-                        <span class="text-xs sm:text-sm font-bold tracking-[0.18em] uppercase text-emerald-300">Ibis
-                            Rice Conservation Company (IRCC)</span>
+                        class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/25">
+                        <span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                        <span class="text-[10px] font-bold tracking-[0.14em] uppercase text-emerald-300">IRCC</span>
                     </div>
-                    <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-white mt-2">
-                        Long-Term Paddy Purchase &amp; Farmer Forecast (2027–2033)
+                    <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white">
+                        Farmer and Paddy Purchase Forecast 2026 - 2033
                     </h1>
                 </div>
 
-                <!-- Tab Navigation Bar (Centered, Larger, Colorful) -->
+                <!-- Tab Navigation Bar (Compact Pills) -->
                 <nav
-                    class="flex flex-wrap items-center justify-center gap-2.5 pt-3 border-t border-slate-800/80 text-sm font-bold">
+                    class="flex flex-wrap items-center justify-center gap-1.5 pt-1.5 border-t border-slate-800/80 text-xs font-bold">
                     <button
-                        class="tab-btn active inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-700/80 bg-slate-800/60 text-slate-200 hover:text-white hover:bg-slate-800 hover:border-emerald-400/50 whitespace-nowrap transition cursor-pointer"
+                        class="tab-btn active inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-700/80 bg-slate-800/60 text-slate-200 hover:text-white hover:bg-slate-800 hover:border-emerald-400/50 whitespace-nowrap transition cursor-pointer"
                         data-tab="tab-overview">
-                        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                         Executive Overview
                     </button>
                     <button
-                        class="tab-btn inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-700/80 bg-slate-800/60 text-slate-200 hover:text-white hover:bg-slate-800 hover:border-teal-400/50 whitespace-nowrap transition cursor-pointer"
+                        class="tab-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-700/80 bg-slate-800/60 text-slate-200 hover:text-white hover:bg-slate-800 hover:border-teal-400/50 whitespace-nowrap transition cursor-pointer"
                         data-tab="tab-simulator">
-                        <span class="w-2 h-2 rounded-full bg-teal-400"></span>
+                        <span class="w-1.5 h-1.5 rounded-full bg-teal-400"></span>
                         Drivers &amp; Simulator
                     </button>
                     <button
-                        class="tab-btn inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-700/80 bg-slate-800/60 text-slate-200 hover:text-white hover:bg-slate-800 hover:border-sky-400/50 whitespace-nowrap transition cursor-pointer"
+                        class="tab-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-700/80 bg-slate-800/60 text-slate-200 hover:text-white hover:bg-slate-800 hover:border-sky-400/50 whitespace-nowrap transition cursor-pointer"
                         data-tab="tab-forecast">
-                        <span class="w-2 h-2 rounded-full bg-sky-400"></span>
+                        <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
                         Purchase Forecast
                     </button>
                     <button
-                        class="tab-btn inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-700/80 bg-slate-800/60 text-slate-200 hover:text-white hover:bg-slate-800 hover:border-violet-400/50 whitespace-nowrap transition cursor-pointer"
+                        class="tab-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-700/80 bg-slate-800/60 text-slate-200 hover:text-white hover:bg-slate-800 hover:border-violet-400/50 whitespace-nowrap transition cursor-pointer"
                         data-tab="tab-historical">
-                        <span class="w-2 h-2 rounded-full bg-violet-400"></span>
+                        <span class="w-1.5 h-1.5 rounded-full bg-violet-400"></span>
                         Historical (2022–2026)
                     </button>
                     <button
-                        class="tab-btn inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-slate-700/80 bg-slate-800/60 text-slate-200 hover:text-white hover:bg-slate-800 hover:border-amber-400/50 whitespace-nowrap transition cursor-pointer"
+                        class="tab-btn inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-700/80 bg-slate-800/60 text-slate-200 hover:text-white hover:bg-slate-800 hover:border-amber-400/50 whitespace-nowrap transition cursor-pointer"
                         data-tab="tab-transition">
-                        <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                        <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
                         Conversion &amp; Incentives
                     </button>
                 </nav>
@@ -125,7 +124,7 @@
         </header>
 
         <!-- Main Content Body -->
-        <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 flex-1 w-full">
+        <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 space-y-5 flex-1 w-full">
 
             <!-- Active Simulation Status Banner (Visible across tabs when factors differ from Baseline) -->
             <div id="simActiveBanner"
